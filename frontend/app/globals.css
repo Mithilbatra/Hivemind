@@ -156,7 +156,8 @@ button.block { width: 100%; }
 .hub aside { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
 .section-title { margin: var(--sp-5) 0 var(--sp-3); }
 .goal { margin: var(--sp-2) 0 0; white-space: pre-wrap; }
-.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
+/* 160px: all five columns fit beside the activity feed from a 1280px window up */
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); }
 .col { min-height: 80px; padding: var(--sp-2); border-radius: var(--radius); background: var(--bg); }
 .col h3 { margin-bottom: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
 .col h3.needs { color: var(--accent); }
