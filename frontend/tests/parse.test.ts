@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checksFromText, checksToText, splitDiff } from "../lib/parse";
 
-test("splitDiff keys files by path, including non-ASCII and spaces", () => {
+test("splitDiff numbers lines, reads each file's status and drops git's header lines", () => {
   const patch = [
-    "diff --git a/café.txt b/café.txt", "new file mode 100644", "+a",
-    "diff --git a/my notes.md b/my notes.md", "-old", "+new", "",
+    "diff --git a/café.txt b/café.txt", "new file mode 100644", "index 0000000..b15b1b0", "--- /dev/null", "+++ b/café.txt",
+    "@@ -0,0 +1,2 @@", "+a", "+b",
+    "diff --git a/my notes.md b/my notes.md", "index 1111111..2222222 100644", "--- a/my notes.md", "+++ b/my notes.md",
+    "@@ -3,3 +3,2 @@ intro", " same", "-old", "--- a deleted line, not a header", "+new", "\\ No newline at end of file",
+    "diff --git a/gone.png b/gone.png", "deleted file mode 100644", "Binary files a/gone.png and /dev/null differ", "",
   ].join("\n");
   const files = splitDiff(patch);
-  assert.deepEqual(files.map((f) => f.path), ["café.txt", "my notes.md"]);
-  assert.equal(files[1].lines.filter((l) => l.startsWith("+")).length, 1);
+  assert.deepEqual(files.map((f) => [f.path, f.status]), [["café.txt", "added"], ["my notes.md", "modified"], ["gone.png", "deleted"]]);
+  const rows = (i: number) => files[i].rows.map((r) => [r.kind, r.old ?? null, r.new ?? null]);
+  assert.deepEqual(rows(0), [["hunk", null, null], ["add", null, 1], ["add", null, 2]]);
+  assert.deepEqual(rows(1), [["hunk", null, null], ["ctx", 3, 3], ["del", 4, null], ["del", 5, null], ["add", null, 4], ["note", null, null]]);
+  assert.deepEqual(rows(2), [["note", null, null]]);
   assert.deepEqual(splitDiff(""), []);
 });
 

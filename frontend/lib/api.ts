@@ -55,10 +55,16 @@ export type HubEvent = {
   id: number; ts: string; type: string; actor: string; message: string; task_id: number | null;
   top_task_id: number | null; task_title: string;
 };
+export type Workers = { queued: number; failed: number; workers: { name: string; state: string }[] };
 export type Hub = {
   agents: HubAgent[]; active: HubSession[]; events: HubEvent[];
   projects: { id: number; name: string; description: string; tasks: HubTask[]; counts: Record<string, number> }[];
-  workers: { queued: number; failed: number; workers: { name: string; state: string }[] } | null;
+  workers: Workers | null;
+};
+export type Runtime = {
+  agent_mode: string; agent_command: string; allowed_repo_roots: string[] | null; session_timeout_s: number;
+  validation_timeout_s: number; default_max_retries: number; retry_backoff_s: number; command_allowlist: string[];
+  checkouts: { on_disk: number; disk_free_gb: number | null };
 };
 export type AgentDef = { role: string; description: string; constraints: string[]; can_write: boolean; writable_globs: string[]; tool_policy: { allowed?: string[]; disallowed?: string[] } };
 export type LogLine = { session_id: number; seq: number; stream: string; text: string };

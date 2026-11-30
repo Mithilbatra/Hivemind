@@ -3,13 +3,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import TaskForm from "@/components/TaskForm";
-import { RiskBadge, StatusBadge } from "@/components/ui";
+import { RiskBadge, StatusBadge, humanize } from "@/components/ui";
 import { ACTIVE, api, Project, Repo, Task } from "@/lib/api";
-import { ago, usePoll } from "@/lib/hooks";
+import { ago, usePoll, useTitle } from "@/lib/hooks";
 
 const STATUSES = ["queued", "planning", "assigned", "running", "validation", "blocked", "waiting_for_review", "completed", "failed", "cancelled"];
 
 export default function TaskList() {
+  useTitle("Tasks");
   const router = useRouter();
   const [status, setStatus] = useState("");
   const [repo, setRepo] = useState("");
@@ -28,38 +29,39 @@ export default function TaskList() {
 
   return (
     <>
-      <div className="row" style={{ marginBottom: 14 }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>Tasks</h1>
-        <span className="muted">{active} active · {needs} awaiting you</span>
-        <span style={{ flex: 1 }} />
-        <button className="primary" onClick={() => setShowForm(!showForm)}>{showForm ? "Close" : "+ New task"}</button>
+      <div className="page-head">
+        <h1>Tasks</h1>
+        <span className="muted">{active} active · {needs} {needs === 1 ? "needs" : "need"} you</span>
+        <button className="primary push" onClick={() => setShowForm(!showForm)}>{showForm ? "Close" : "New task"}</button>
       </div>
       {showForm && projects && <TaskForm repos={repos ?? []} projects={projects} onCreated={(t) => { setShowForm(false); reload(); reloadRepos(); if (t.length === 1) router.push(`/tasks/${t[0].id}`); }} />}
       <div className="card">
-        <div className="row" style={{ marginBottom: 10 }}>
-          <input style={{ maxWidth: 260 }} placeholder="Search title or description" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select style={{ width: "auto" }} value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All statuses</option>{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
+        <div className="toolbar">
+          <input type="search" aria-label="Search tasks" placeholder="Search title or description" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">All statuses</option>{STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
-          <select style={{ width: "auto" }} value={repo} onChange={(e) => setRepo(e.target.value)}>
+          <select aria-label="Repository" value={repo} onChange={(e) => setRepo(e.target.value)}>
             <option value="">All repositories</option>{(repos ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </div>
         {error && <div className="banner bad">{error}</div>}
-        <table>
-          <thead><tr><th>#</th><th>Title</th><th>Repo</th><th>Status</th><th>Risk</th><th>Priority</th><th>Updated</th></tr></thead>
-          <tbody>
-            {(tasks ?? []).map((t) => (
-              <tr key={t.id}>
-                <td>{t.id}</td>
-                <td><Link href={`/tasks/${t.id}`}><b>{t.title}</b></Link>{t.dead_letter && <span className="badge bad" style={{ marginLeft: 8 }}>dead-letter</span>}</td>
-                <td>{repoName(t.repo_id)}</td><td><StatusBadge status={t.status} /></td>
-                <td><RiskBadge score={t.risk_score} /></td><td>{t.priority}</td><td className="muted">{ago(t.updated_at)}</td>
-              </tr>
-            ))}
-            {tasks && !tasks.length && <tr><td colSpan={7} className="muted">No tasks yet. Create one to get started.</td></tr>}
-          </tbody>
-        </table>
+        <div className="scroll-x">
+          <table>
+            <thead><tr><th>#</th><th>Title</th><th>Repository</th><th>Status</th><th>Risk</th><th>Priority</th><th>Updated</th></tr></thead>
+            <tbody>
+              {(tasks ?? []).map((t) => (
+                <tr key={t.id}>
+                  <td className="muted">{t.id}</td>
+                  <td><Link href={`/tasks/${t.id}`}>{t.title}</Link>{t.dead_letter && <span className="muted"> · needs attention</span>}</td>
+                  <td>{repoName(t.repo_id)}</td><td><StatusBadge status={t.status} /></td>
+                  <td><RiskBadge score={t.risk_score} /></td><td>{humanize(t.priority)}</td><td className="muted">{ago(t.updated_at)}</td>
+                </tr>
+              ))}
+              {tasks && !tasks.length && <tr><td colSpan={7} className="muted">{q || status || repo ? "No tasks match these filters." : "No tasks yet. Create one to get started."}</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </div>
     </>
   );

@@ -20,6 +20,11 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [
   return { data, error, reload };
 }
 
+/** Sets the browser tab's title. The pages are client components, so they can't export Next's `metadata`. */
+export function useTitle(title: string) {
+  useEffect(() => { document.title = `${title} · Hivemind`; }, [title]);
+}
+
 export function ago(iso: string | null): string {
   if (!iso) return "–";
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);

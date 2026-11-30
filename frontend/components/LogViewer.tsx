@@ -42,8 +42,8 @@ export default function LogViewer({ taskId, live }: { taskId: number; live: bool
 
   return (
     <>
-      <div className="row" style={{ marginBottom: 8 }}>
-        <select style={{ width: "auto" }} value={session} onChange={(e) => setSession(e.target.value ? Number(e.target.value) : "")}>
+      <div className="toolbar">
+        <select aria-label="Session" value={session} onChange={(e) => setSession(e.target.value ? Number(e.target.value) : "")}>
           <option value="">All sessions</option>
           {sessions.map((s) => <option key={s.id} value={s.id}>#{s.id} {s.role} ({s.status})</option>)}
         </select>
@@ -54,7 +54,7 @@ export default function LogViewer({ taskId, live }: { taskId: number; live: bool
       <div className="log mono" ref={box}>
         {lines.length ? lines.map((l, i) => (
           <div key={i} className={l.stream === "stderr" ? "err" : l.stream === "system" ? "sys" : ""}>
-            {session === "" && <span style={{ opacity: .5 }}>[{l.session_id}] </span>}{l.text}
+            {session === "" && <span className="dim">[{l.session_id}] </span>}{l.text}
           </div>
         )) : <span className="muted">No output captured.</span>}
       </div>

@@ -7,9 +7,9 @@ import DiffViewer from "@/components/DiffViewer";
 import LogViewer from "@/components/LogViewer";
 import { AgentSummary, DagView, ValidationPanel } from "@/components/Panels";
 import Timeline from "@/components/Timeline";
-import { RiskBadge, StatusBadge, Tabs } from "@/components/ui";
+import { RiskBadge, StatusBadge, Tabs, humanize } from "@/components/ui";
 import { ACTIVE, AgentDef, AuditEvent, Diff, Session, TaskDetail, Validation, api } from "@/lib/api";
-import { ago, usePoll } from "@/lib/hooks";
+import { ago, usePoll, useTitle } from "@/lib/hooks";
 
 const TABS = ["overview", "timeline", "validation", "logs", "diff", "agents"] as const;
 
@@ -30,6 +30,7 @@ export default function TaskPage() {
   const { data: sessions } = usePoll(() => (tab === "agents" ? api<Session[]>(`/sessions?task_id=${id}`) : Promise.resolve(null)),
     tab === "agents" && live ? 3000 : 0, [id, tab, t?.status]);
   const { data: agents } = usePoll(() => api<AgentDef[]>("/agents"), 0);
+  useTitle(t ? `#${t.id} ${t.title}` : `Task #${id}`);
 
   async function act(path: string) {
     setActionErr("");
@@ -44,24 +45,25 @@ export default function TaskPage() {
 
   return (
     <>
-      <p className="small"><Link href="/tasks">← Tasks</Link> · <Link href="/">Hive</Link></p>
-      <div className="row" style={{ marginBottom: 6 }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>#{t.id} {t.title}</h1>
+      <p className="small"><Link href="/tasks">← All tasks</Link></p>
+      <div className="page-head">
+        <h1>#{t.id} {t.title}</h1>
         <StatusBadge status={t.status} /><RiskBadge score={t.risk_score} />
-        {t.dead_letter && <span className="badge bad">dead-letter</span>}
-        <span style={{ flex: 1 }} />
-        {["queued", "blocked"].includes(t.status) && <button onClick={() => act("run")}>Run</button>}
-        {["failed", "cancelled"].includes(t.status) && <button className="primary" onClick={() => act("retry")}>Retry</button>}
-        {(t.status === "failed" ? !!t.worktree?.active : !terminal) && (
-          <button className="danger" onClick={() => (!t.worktree?.active || window.confirm(`${t.status === "failed" ? "Discard the checkout of" : "Cancel"} task #${t.id}? `
-            + `Branch ${t.worktree.branch} and its checkout will be deleted. This can't be undone.`)) && act("cancel")}>
-            {t.status === "failed" ? "Discard checkout" : "Cancel"}</button>
-        )}
+        {t.dead_letter && <span className="muted">Needs attention</span>}
+        <div className="row push">
+          {["queued", "blocked"].includes(t.status) && <button onClick={() => act("run")}>Run</button>}
+          {["failed", "cancelled"].includes(t.status) && <button className="primary" onClick={() => act("retry")}>Retry</button>}
+          {(t.status === "failed" ? !!t.worktree?.active : !terminal) && (
+            <button className="danger" onClick={() => (!t.worktree?.active || window.confirm(`${t.status === "failed" ? "Discard the checkout of" : "Cancel"} task #${t.id}? `
+              + `Branch ${t.worktree.branch} and its checkout will be deleted. This can't be undone.`)) && act("cancel")}>
+              {t.status === "failed" ? "Discard checkout" : "Cancel"}</button>
+          )}
+        </div>
+        <p className="meta muted small">
+          {t.repo_name} · {t.worktree ? `branch ${t.worktree.branch}${t.worktree.commit_sha ? ` @ ${t.worktree.commit_sha.slice(0, 8)}` : ""}` : "no branch yet"} · priority {t.priority} · created {ago(t.created_at)} by {t.created_by}
+          {t.issue_ref ? ` · ${t.issue_ref}` : ""} · retries {t.retry_count}/{t.max_retries}
+        </p>
       </div>
-      <p className="muted small">
-        {t.repo_name} · {t.worktree ? `branch ${t.worktree.branch}${t.worktree.commit_sha ? ` @ ${t.worktree.commit_sha.slice(0, 8)}` : ""}` : "no branch yet"} · priority {t.priority} · created {ago(t.created_at)} by {t.created_by}
-        {t.issue_ref ? ` · ${t.issue_ref}` : ""} · retries {t.retry_count}/{t.max_retries}
-      </p>
       {error && <div className="banner warn">Live updates paused: {error}</div>}
       {actionErr && <div className="banner bad">{actionErr}</div>}
       {t.error && <div className="banner bad">{t.error}</div>}
@@ -73,14 +75,14 @@ export default function TaskPage() {
       <Tabs tabs={[...TABS]} value={tab} onChange={setTab} />
       {tab === "overview" && (
         <>
-          <div className="card"><h3>Description</h3><p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{t.description || <span className="muted">(none)</span>}</p>
-            {t.acceptance_criteria && <><h3 style={{ marginTop: 12 }}>Acceptance criteria</h3><p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{t.acceptance_criteria}</p></>}</div>
+          <div className="card"><h3>Description</h3><p className="prewrap">{t.description || <span className="muted">(none)</span>}</p>
+            {t.acceptance_criteria && <><h3 className="mt-3">Acceptance criteria</h3><p className="prewrap">{t.acceptance_criteria}</p></>}</div>
           <div className="card"><h3>Plan ({t.children.length} subtasks)</h3><DagView steps={t.children} /></div>
           {t.summary && <div className="card"><h3>Summary</h3><pre>{t.summary}</pre></div>}
           {t.approvals.length > 0 && (
             <div className="card"><h3>Approvals</h3>
               <table><tbody>{t.approvals.map((a) => (
-                <tr key={a.id}><td>{a.kind}</td><td><StatusBadge status={a.status} /></td><td>{a.decided_by ?? "–"}</td><td className="muted">{a.reason}</td></tr>
+                <tr key={a.id}><td>{humanize(a.kind)}</td><td><StatusBadge status={a.status} /></td><td>{a.decided_by ?? "–"}</td><td className="muted">{a.reason}</td></tr>
               ))}</tbody></table></div>
           )}
         </>
