@@ -16,6 +16,9 @@ x-backend: &backend
   depends_on:
     db: { condition: service_healthy }
     redis: { condition: service_healthy }
+  # Only api and web share `edge`: code an agent runs in the worker must not reach the web container, whose /api proxy
+  # makes every login look like it comes from one address (it could fill your failed-login counter and lock you out).
+  networks: [data]
 
 services:
   db:
@@ -26,6 +29,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orchestrator}
       POSTGRES_DB: orchestrator
     volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U orchestrator"]
       interval: 3s
@@ -39,6 +43,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env (make setup adds one)}"]
     environment: { REDISCLI_AUTH: "${REDIS_PASSWORD}" }
     volumes: [redisdata:/data]
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]  # without the password the answer is NOAUTH, exit 0 too
       interval: 3s
@@ -47,6 +52,7 @@ services:
   api:
     <<: *backend
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]  # localhost only: this API can run code in your repos
+    networks: [data, edge]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health/ready')"]
       interval: 5s
@@ -76,8 +82,13 @@ services:
     restart: unless-stopped
     ports: ["127.0.0.1:${WEB_PORT:-47213}:3000"]
     depends_on: [api]
+    networks: [edge]
 
 volumes:
   pgdata:
   redisdata:
   orch-data:
+
+networks:
+  data:
+  edge:

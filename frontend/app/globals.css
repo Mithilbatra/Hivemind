@@ -112,11 +112,13 @@ main.login { max-width: none; min-height: 100vh; display: grid; place-items: cen
 .job { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 .doing { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--code); border-radius: 6px; padding: 6px 8px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .role { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--role); border: 1px solid var(--role); white-space: nowrap; text-transform: capitalize; }
-.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+/* As many 180px+ columns as fit: all 5 on wide screens, fewer on laptops and phones */
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .col { background: var(--bg); border-radius: 8px; padding: 8px; min-height: 80px; }
 .col h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .tcard { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; color: inherit; }
 .tcard:hover { border-color: var(--accent); text-decoration: none; }
+.tcard .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 4px; background: var(--gray-bg); border-radius: 2px; margin: 6px 0; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--ok); }
 .feed { list-style: none; margin: 0; padding: 0; }
@@ -125,8 +127,6 @@ main.login { max-width: none; min-height: 100vh; display: grid; place-items: cen
 @media (max-width: 1000px) {
   .hub { grid-template-columns: 1fr; }
   .hub aside { position: static; max-height: none; }
-  .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hero { grid-template-columns: 1fr; justify-items: center; text-align: center; }
   .hero .hstats { margin-left: auto; margin-right: auto; }
 }
-@media (max-width: 560px) { .board { grid-template-columns: 1fr; } }

@@ -122,7 +122,7 @@ def _plan(db, top, repo, project):
     # Gate before anything runs: a blocked task gets no checkout and no agent session until a human approves.
     top.risk_score, top.risk_reasons = risk.assess(top)
     approvals = db.query(Approval).filter_by(task_id=top.id, kind="pre_run").all()
-    if risk.needs_pre_run_approval(top, top.risk_score) and not any(a.status == "approved" for a in approvals):
+    if risk.needs_pre_run_approval(top) and not any(a.status == "approved" for a in approvals):
         if not any(a.status == "pending" for a in approvals):
             db.add(Approval(task_id=top.id, kind="pre_run"))
         emit(db, top.id, "approval_required", f"pre-run approval required (risk {top.risk_score})",

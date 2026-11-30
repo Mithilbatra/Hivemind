@@ -53,19 +53,22 @@ export default function TaskPage() {
         {["queued", "blocked"].includes(t.status) && <button onClick={() => act("run")}>Run</button>}
         {["failed", "cancelled"].includes(t.status) && <button className="primary" onClick={() => act("retry")}>Retry</button>}
         {(t.status === "failed" ? !!t.worktree?.active : !terminal) && (
-          <button className="danger" onClick={() => act("cancel")}>{t.status === "failed" ? "Discard checkout" : "Cancel"}</button>
+          <button className="danger" onClick={() => (!t.worktree?.active || window.confirm(`${t.status === "failed" ? "Discard the checkout of" : "Cancel"} task #${t.id}? `
+            + `Branch ${t.worktree.branch} and its checkout will be deleted. This can't be undone.`)) && act("cancel")}>
+            {t.status === "failed" ? "Discard checkout" : "Cancel"}</button>
         )}
       </div>
       <p className="muted small">
         {t.repo_name} · {t.worktree ? `branch ${t.worktree.branch}${t.worktree.commit_sha ? ` @ ${t.worktree.commit_sha.slice(0, 8)}` : ""}` : "no branch yet"} · priority {t.priority} · created {ago(t.created_at)} by {t.created_by}
         {t.issue_ref ? ` · ${t.issue_ref}` : ""} · retries {t.retry_count}/{t.max_retries}
       </p>
+      {error && <div className="banner warn">Live updates paused: {error}</div>}
       {actionErr && <div className="banner bad">{actionErr}</div>}
       {t.error && <div className="banner bad">{t.error}</div>}
       {conflicts.length > 0 && !needsDecision && (
         <div className="banner warn">Overlapping edits with {conflicts.map((c) => `task #${c.task_id} (${c.files.join(", ")})`).join("; ")}. Expect a merge conflict.</div>
       )}
-      {needsDecision && <ApprovalPanel task={t} validation={validation ?? []} filesChanged={diff?.files.length ?? 0} diffId={diff?.id}
+      {needsDecision && <ApprovalPanel task={t} validation={validation ?? []} filesChanged={diff?.files.length ?? 0} diffId={diff?.id} diffTruncated={!!diff?.truncated}
         onDone={() => { reload(); reloadDiff(); }} />}
       <Tabs tabs={[...TABS]} value={tab} onChange={setTab} />
       {tab === "overview" && (

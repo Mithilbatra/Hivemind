@@ -191,6 +191,7 @@ export default function Hive() {
 
   return (
     <>
+      {error && <div className="banner warn">Live updates paused: {error}</div>}
       <section className="hero comb">
         <HiveMap agents={hub.agents} needsYou={needsYou} />
         <div>

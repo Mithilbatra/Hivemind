@@ -18,6 +18,10 @@ def test_describe_stream_json_and_text():
     assert describe('{"type":"result","result":"done"}') == "done"
     assert describe('{"type":"user","message":{"content":[{"type":"tool_result"}]}}') == ""
     assert describe("plain line  ") == "plain line"
+    # Shapes that used to raise and take the whole /hub endpoint down with a 500
+    assert describe('{"type":"error","message":"Overloaded"}') == "Overloaded"
+    assert describe('{"type":"user","message":{"content":"hello"}}') == ""
+    assert describe('{"type":"assistant","message":{"content":["x",{"type":"text","text":null}]}}') == ""
 
 
 def test_hub_snapshot(env, db, repo):

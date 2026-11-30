@@ -46,6 +46,6 @@ def test_risk_score_factors():
                          files=[{"path": "db/migrations/001.py", "additions": 100, "deletions": 0}], validation_failed=True,
                          conflicts=1)
     assert s2 > 60 and any("sensitive" in r for r in r2) and any("validation failed" in r for r in r2)
-    assert risk.needs_pre_run_approval(task(risk_level="high"), 10)
-    assert not risk.needs_pre_run_approval(task(risk_level="low"), 10)
+    assert risk.needs_pre_run_approval(task(risk_level="high"))
+    assert not risk.needs_pre_run_approval(task(risk_level="low"))
     assert risk.assess(task(risk_level="critical"), files=[{"path": ".env", "additions": 9999, "deletions": 0}])[0] <= 100

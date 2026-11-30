@@ -40,7 +40,11 @@ def git(cwd, *args: str, check: bool = True, env: dict | None = None) -> str:
            "-c", f"user.email={s.git_author_email}", "-c", f"core.hooksPath={os.devnull}", "-c", "core.quotePath=false",
            *args]
     # errors="replace": a Latin-1 file in a diff must not crash the session
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120, env=safety.child_env(env))
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
+                           env=safety.child_env(env))
+    except subprocess.TimeoutExpired:  # a GitError, so the API answers 409 with a reason instead of a bare 500
+        raise GitError(f"git {' '.join(args)} timed out after 120 s") from None
     if check and r.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {r.stderr.strip() or r.stdout.strip()}")
     return r.stdout

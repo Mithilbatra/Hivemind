@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api, TaskDetail, Validation } from "@/lib/api";
 import { RiskBadge } from "./ui";
 
-export default function ApprovalPanel({ task, validation, filesChanged, diffId, onDone }: { task: TaskDetail; validation: Validation[]; filesChanged: number; diffId?: number; onDone: () => void }) {
+export default function ApprovalPanel({ task, validation, filesChanged, diffId, diffTruncated, onDone }: { task: TaskDetail; validation: Validation[]; filesChanged: number; diffId?: number; diffTruncated?: boolean; onDone: () => void }) {
   const [reason, setReason] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState("");
@@ -35,6 +35,9 @@ export default function ApprovalPanel({ task, validation, filesChanged, diffId, 
           Merge conflict risk: overlapping edits with {conflicts.map((c) => `task #${c.task_id} (${c.files.join(", ")})`).join("; ")}
         </div>
       )}
+      {!preRun && diffTruncated && (
+        <div className="banner warn">The diff is too large to show in full. Approving commits every changed file, including the ones the Diff tab cannot show.</div>
+      )}
       <div className="field">
         <label>Reason / feedback (required for request changes and force commit)</label>
         <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -43,7 +46,8 @@ export default function ApprovalPanel({ task, validation, filesChanged, diffId, 
       <div className="row">
         {task.status !== "failed" && <button className="primary" disabled={busy} onClick={() => act("approve")}>{preRun ? "Approve & run" : "Approve & commit"}</button>}
         {!preRun && task.status === "waiting_for_review" && <button disabled={busy || !reason.trim()} onClick={() => act("request_changes")}>Request changes</button>}
-        {task.status !== "failed" && <button className="danger" disabled={busy} onClick={() => act("reject")}>Reject</button>}
+        {task.status !== "failed" && <button className="danger" disabled={busy} onClick={() => (preRun || window.confirm(
+          `Reject task #${task.id}? Branch ${task.worktree?.branch} and its checkout will be deleted. This can't be undone.`)) && act("reject")}>Reject</button>}
         {!preRun && canForce && (
           <>
             <label style={{ margin: 0 }}><input type="checkbox" style={{ width: "auto", marginRight: 4 }} checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />I understand this bypasses checks</label>

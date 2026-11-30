@@ -37,11 +37,18 @@ def describe(line: str) -> str:
         return line.strip()[:200]
     if ev.get("type") == "result":
         return str(ev.get("result") or "")[:200]
-    for c in (ev.get("message") or {}).get("content") or []:
+    msg = ev.get("message")
+    if isinstance(msg, str):  # e.g. {"type": "error", "message": "Overloaded"}
+        return msg.strip()[:200]
+    content = msg.get("content") if isinstance(msg, dict) else None
+    for c in content if isinstance(content, list) else []:  # content can also be a plain string
+        if not isinstance(c, dict):
+            continue
         if c.get("type") == "tool_use":
             return f"{c.get('name')} {json.dumps(c.get('input'))[:160]}"
-        if c.get("type") == "text" and c.get("text", "").strip():
-            return c["text"].strip()[:200]
+        text = c.get("text")
+        if c.get("type") == "text" and isinstance(text, str) and text.strip():
+            return text.strip()[:200]
     return ""  # tool results and system events say nothing useful on their own
 
 

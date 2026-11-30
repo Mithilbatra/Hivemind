@@ -5,7 +5,6 @@ LEVEL_BASE = {"low": 10, "medium": 30, "high": 60, "critical": 85}
 SENSITIVE_PATHS = re.compile(r"(auth|secret|credential|password|\.env|migration|dockerfile|docker-compose|\.github/workflows|"
                              r"terraform|infra|deploy|payment|billing|\.pem|\.key|package-lock|poetry\.lock)", re.IGNORECASE)
 RISKY_WORDS = re.compile(r"\b(delete|drop|truncate|migrate|production|prod|secret|payment|credentials?|force)\b", re.IGNORECASE)
-PRE_RUN_THRESHOLD = 60
 
 
 def assess(task, files: list[dict] | None = None, validation_failed: bool = False, no_validation: bool = False,
@@ -36,5 +35,6 @@ def assess(task, files: list[dict] | None = None, validation_failed: bool = Fals
     return min(100.0, round(score, 1)), reasons
 
 
-def needs_pre_run_approval(task, score: float) -> bool:
-    return task.risk_level in ("high", "critical") or score >= PRE_RUN_THRESHOLD
+def needs_pre_run_approval(task) -> bool:
+    # Only the declared level: before a run there are no changed files, so the score can't pass 45 (medium + words).
+    return task.risk_level in ("high", "critical")

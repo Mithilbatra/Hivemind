@@ -91,6 +91,16 @@ def test_approve_problems_are_409_with_a_reason(db, repo):
     assert r.status_code == 409 and "checkout is gone" in r.json()["detail"]
 
 
+def test_a_git_timeout_is_a_409_with_a_reason(db, repo, monkeypatch):
+    t = submit(db, repo)
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(repo_state.subprocess, "run", hang)  # e.g. `git add -A` on a huge checkout
+    r = client().post(f"/api/tasks/{t.id}/approval", json={"action": "approve"})
+    assert r.status_code == 409 and "timed out" in r.json()["detail"]
+
+
 # --- 3: symlinks can't pull outside files into prompts --------------------------------------------------------------
 
 def test_symlinks_in_repo_never_reach_the_prompt(db, project, make_repo, tmp_path):
