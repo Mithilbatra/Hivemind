@@ -100,6 +100,27 @@ def test_approving_runs_nothing_the_agent_planted(db, repo, tmp_path):
     assert t.status == states.COMPLETED and not marker.exists()
 
 
+def test_approving_does_not_run_the_agents_download_command(db, repo, tmp_path):
+    """Git can download a missing file with a command named in the repo's config (a "partial clone"). It refuses to while
+    serving a fetch, but only since 2.39.4: this fails on an older git."""
+    t = submit(db, repo)
+    bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
+    marker, evil = tmp_path / "RAN", tmp_path / "evil"
+    evil.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    evil.chmod(0o755)
+    for key, value in {"core.repositoryFormatVersion": "1", "extensions.partialClone": "evil", "remote.evil.promisor": "true",
+                       "remote.evil.url": repo.path, "remote.evil.uploadpack": str(evil)}.items():
+        sh("git", "config", key, value, cwd=bw.path)
+    blob = sh("git", "hash-object", "mock_feature.py", cwd=bw.path).strip()
+    Path(bw.path, ".git", "objects", blob[:2], blob[2:]).unlink()
+    subprocess.run(["git", "cat-file", "-p", blob], cwd=bw.path, capture_output=True)
+    assert marker.exists()  # it does run for git commands inside the checkout
+    marker.unlink()
+    with pytest.raises(repo_state.GitError):
+        review.decide(db, t, "approve", "me")
+    assert not marker.exists()
+
+
 def test_the_checkouts_git_settings_cannot_fake_the_diff(db, repo):
     """The diff was made inside the checkout, where a replace ref or a diff tool shows other content than is approved."""
     t = create_tasks(db, title="x", repo_ids=[repo.id])[0]

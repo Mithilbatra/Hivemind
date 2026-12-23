@@ -86,6 +86,9 @@ def advance(db, task_id: int) -> Task:
             return top
         if top.status in (states.BLOCKED, states.REVIEW):
             return top
+        if top.status in (states.RUNNING, states.VALIDATION) and not repo_state.has_checkout(worktree_of(db, top)):
+            fail(db, top, "the task's checkout is gone, or an older version of Hivemind made it: Retry starts over in a new one")
+            return top
         phases[top.status](db, top, repo, project)
     raise RuntimeError(f"task {task_id} made no progress")
 

@@ -287,8 +287,11 @@ def test_tasks_from_before_the_clones_can_be_approved_or_retried(db, repo):
 
     t = submit(db, repo)
     bw = linked(t)
-    t.status = states.FAILED
+    t.status = states.RUNNING
     db.commit()
+    queue.enqueue_task(t.id)
+    db.refresh(t)
+    assert t.status == states.FAILED and "Retry" in t.error
     reset_for_retry(db, t)
     queue.enqueue_task(t.id)
     db.refresh(t)
