@@ -69,8 +69,14 @@ services:
       ADMIN_PASSWORD: ""
       POSTGRES_PASSWORD: ""
       REDIS_PASSWORD: ""
+    # Repos read-only: git runs commands named in a repo's .git, so agent code that could write there would run on your
+    # machine at your next `git status`. Tasks work in clones under /data; the API adds the branch when you approve.
+    volumes:
+      - ${REPOS_DIR:-./samples/repos}:/repos:ro
+      - orch-data:/data
     # No shell and no URL on the command line. PID 1 is a tiny init: it reaps orphaned processes and passes SIGTERM to rq
-    command: ["python", "-m", "app.worker", "-n", "${WORKER_CONCURRENCY:-4}"]
+    # -s: ignore Python startup files in HOME (/tmp), where agent code could leave one for the next start
+    command: ["python", "-s", "-m", "app.worker", "-n", "${WORKER_CONCURRENCY:-4}"]
     depends_on:
       api: { condition: service_healthy }
 

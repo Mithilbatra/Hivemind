@@ -53,7 +53,7 @@ export default function ApprovalPanel({ task, validation, filesChanged, diffId, 
           <button className="primary" disabled={busy} onClick={() => act("approve")}>{preRun ? "Approve & run" : "Approve & commit"}</button>
           {!preRun && <button disabled={busy || !reason.trim()} onClick={() => act("request_changes")}>Request changes</button>}
           <button className="danger push" disabled={busy} onClick={() => (preRun || window.confirm(
-            `Reject task #${task.id}? Branch ${task.worktree?.branch} and its checkout will be deleted. This can't be undone.`)) && act("reject")}>Reject</button>
+            `Reject task #${task.id}? Its checkout, with all changes in it, will be deleted. This can't be undone.`)) && act("reject")}>Reject</button>
         </div>
       )}
       {canForce && (

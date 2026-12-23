@@ -7,8 +7,15 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [
   const [error, setError] = useState<string | null>(null);
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const sent = useRef(0), shown = useRef(0);  // request numbers
   const reload = useCallback(async () => {
-    try { setData(await fnRef.current()); setError(null); } catch (e) { setError((e as Error).message); }
+    const n = ++sent.current;
+    let answer: T | undefined, problem: string | null = null;
+    try { answer = await fnRef.current(); } catch (e) { problem = (e as Error).message; }
+    if (n < shown.current) return;  // slower than a later request, whose answer is already on screen
+    shown.current = n;
+    if (answer !== undefined) setData(answer);
+    setError(problem);
   }, []);
   useEffect(() => {
     reload();

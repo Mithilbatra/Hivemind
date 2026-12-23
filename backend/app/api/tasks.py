@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import or_
@@ -69,6 +70,8 @@ def _exclusive(db, t: Task):
             yield
     except queue.TaskBusy:
         raise HTTPException(409, "a worker is busy with this task; try again in a moment")
+    except redis.RedisError as e:  # the lock lives there
+        raise HTTPException(503, f"could not reach Redis: {e}")
 
 
 @router.post("", response_model=list[TaskOut], status_code=201)
@@ -95,7 +98,8 @@ def list_tasks(status: str | None = None, repo_id: int | None = None, q: str | N
     if repo_id:
         qs = qs.filter(Task.repo_id == repo_id)
     if q:
-        qs = qs.filter(or_(Task.title.ilike(f"%{q}%"), Task.description.ilike(f"%{q}%")))
+        # autoescape: "_" and "%" are ordinary characters in a search, not wildcards
+        qs = qs.filter(or_(Task.title.icontains(q, autoescape=True), Task.description.icontains(q, autoescape=True)))
     return qs.order_by(Task.id.desc()).limit(limit).all()
 
 
@@ -149,13 +153,13 @@ def run(task_id: int, db=Depends(get_db), user=Depends(current_user)):
     t = _task(db, task_id)
     if t.parent_id is not None:
         raise HTTPException(409, "run the top-level task")
-    if t.status == states.BLOCKED:
-        with _exclusive(db, t):
+    with _exclusive(db, t):  # re-reads the task, so a second click sees what the first one did
+        if t.status == states.BLOCKED:
             if db.query(Approval).filter_by(task_id=t.id, status="pending").count():
                 raise HTTPException(409, "task is waiting for approval")
             transition(db, t, states.QUEUED, "released from hold", f"user:{user.username}")
-    elif t.status not in (states.QUEUED, states.ASSIGNED, states.PLANNING, states.RUNNING, states.VALIDATION):
-        raise HTTPException(409, f"cannot run a task that is {t.status}")
+        elif t.status not in (states.QUEUED, states.ASSIGNED, states.PLANNING, states.RUNNING, states.VALIDATION):
+            raise HTTPException(409, f"cannot run a task that is {t.status}")
     _enqueue(t.id)  # a duplicate job for a task a worker already holds is skipped
     db.refresh(t)
     return t

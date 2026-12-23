@@ -91,7 +91,8 @@ export async function request(path: string, init: RequestInit & { json?: unknown
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail ?? res.statusText));
+    const detail = body.detail ?? (res.statusText || `HTTP ${res.status}`);  // HTTP/2 has no status text
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
   return res;
 }

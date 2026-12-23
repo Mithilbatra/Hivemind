@@ -79,17 +79,22 @@ def advance(db, task_id: int) -> Task:
               states.RUNNING: _run, states.VALIDATION: _validate}
     for _ in range(1000):  # guard against a phase that makes no progress
         db.refresh(top)
-        if top.status in states.TERMINAL or top.status in (states.BLOCKED, states.REVIEW):
+        if top.status in states.TERMINAL:
             return top
-        if top.cancel_requested:
+        if top.cancel_requested:  # before the stop below: a Cancel clicked during the checks shows up in review
             cancel_now(db, top, "cancel requested")
+            return top
+        if top.status in (states.BLOCKED, states.REVIEW):
+            return top
+        if top.status in (states.RUNNING, states.VALIDATION) and not repo_state.has_checkout(worktree_of(db, top)):
+            fail(db, top, "the task's checkout is gone, or an older version of Hivemind made it: Retry starts over in a new one")
             return top
         phases[top.status](db, top, repo, project)
     raise RuntimeError(f"task {task_id} made no progress")
 
 
 def cancel_now(db, top, reason: str, actor: str = "system") -> None:
-    """Terminal cancel: children, worktree and branch are cleaned up. The diff stays in the DB."""
+    """Terminal cancel: children are cancelled and the checkout, with its branch, is deleted. The diff stays in the DB."""
     if top.status in (states.COMPLETED, states.CANCELLED):
         return
     close_stale_sessions(db, top.id, "task cancelled")
@@ -99,13 +104,9 @@ def cancel_now(db, top, reason: str, actor: str = "system") -> None:
     top.cancel_requested, top.dead_letter = True, False  # a discarded failure no longer needs attention
     db.query(Approval).filter_by(task_id=top.id, status="pending").update({"status": "cancelled"})  # nothing left to decide
     transition(db, top, states.CANCELLED, reason, actor)
-    release(db, top, delete_branch=True)
-
-
-def release(db, top, delete_branch: bool) -> None:
     bw = db.query(BranchWorktree).filter_by(task_id=top.id).one_or_none()
     if bw and bw.active:
-        repo_state.release_worktree(db, bw, db.get(Repository, top.repo_id), delete_branch)
+        repo_state.release_worktree(db, bw)
 
 
 def fail(db, top, reason: str) -> None:

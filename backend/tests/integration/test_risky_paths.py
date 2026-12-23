@@ -7,6 +7,8 @@ import stat
 import time
 from pathlib import Path
 
+import pytest
+import redis
 from fastapi.testclient import TestClient
 
 from app import states
@@ -49,6 +51,34 @@ def test_hold_release_and_run_through_the_api(db, repo):
     assert c.post(f"/api/tasks/{child.id}/run").json()["detail"] == "run the top-level task"
 
 
+def test_a_double_click_on_run_is_not_a_500(db, repo, monkeypatch):
+    monkeypatch.setenv("QUEUE_INLINE", "false")  # as in production: the first click only queues the task
+    get_settings.cache_clear()
+    t = create_tasks(db, title="Add feature", repo_ids=[repo.id])[0]
+    c, lock = client(), queue.task_lock
+    c.patch(f"/api/tasks/{t.id}/status", json={"status": "blocked"})
+
+    def first_click_wins(task_id):
+        monkeypatch.setattr(queue, "task_lock", lock)
+        assert c.post(f"/api/tasks/{t.id}/run").json()["status"] == "queued"
+        return lock(task_id)
+    monkeypatch.setattr(queue, "task_lock", first_click_wins)
+    assert c.post(f"/api/tasks/{t.id}/run").json()["status"] == "queued"
+
+
+def test_run_resumes_a_task_whose_worker_was_killed(db, repo):
+    def killed(req):
+        raise SystemExit  # like a killed process, it gives nobody the chance to mark the task as failed
+    runner_mod.set_runner(MockRunner(killed))
+    t = create_tasks(db, title="Add feature", repo_ids=[repo.id])[0]
+    with pytest.raises(SystemExit):
+        queue.enqueue_task(t.id)
+    db.refresh(t)
+    assert t.status == states.PLANNING
+    runner_mod.set_runner(MockRunner(default_mock))
+    assert client().post(f"/api/tasks/{t.id}/run").json()["status"] == "waiting_for_review"
+
+
 def test_run_refuses_a_task_waiting_for_pre_run_approval(db, repo):
     c = client()
     t = c.post("/api/tasks", json={"title": "Rotate the keys", "repo_ids": [repo.id], "risk_level": "high"}).json()[0]
@@ -72,11 +102,14 @@ def test_a_queue_outage_is_a_503_and_the_task_keeps_its_status(db, repo, monkeyp
     t = create_tasks(db, title="Add feature", repo_ids=[repo.id])[0]
     c = client()
 
-    def down(task_id):
-        raise ConnectionError("redis unreachable")
+    def down(*args):
+        raise redis.ConnectionError("redis unreachable")
     monkeypatch.setattr(queue, "enqueue_task", down)
     r = c.post(f"/api/tasks/{t.id}/run")
     assert r.status_code == 503 and "could not enqueue" in r.json()["detail"]
+    monkeypatch.setattr(queue, "get_redis", down)  # the task lock needs it too
+    r = c.post(f"/api/tasks/{t.id}/run")
+    assert r.status_code == 503 and "redis unreachable" in r.json()["detail"]
     db.refresh(t)
     assert t.status == states.QUEUED  # POST /run can enqueue it again later
 

@@ -19,6 +19,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(100), unique=True)
     password_hash: Mapped[str] = mapped_column(String(300))
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # signing out raises it
     role: Mapped[str] = mapped_column(String(20), default="admin")
     created_at: Mapped[datetime] = _ts()
 

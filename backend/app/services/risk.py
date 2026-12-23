@@ -3,7 +3,10 @@ import re
 
 LEVEL_BASE = {"low": 10, "medium": 30, "high": 60, "critical": 85}
 SENSITIVE_PATHS = re.compile(r"(auth|secret|credential|password|\.env|migration|dockerfile|docker-compose|\.github/workflows|"
-                             r"terraform|infra|deploy|payment|billing|\.pem|\.key|package-lock|poetry\.lock)", re.IGNORECASE)
+                             r"terraform|infra|deploy|payment|billing|\.pem|\.key|package-lock|poetry\.lock|"
+                             # files that can switch the checks off
+                             r"package\.json|makefile|conftest\.py|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|"
+                             r"ruff\.toml|(jest|vitest)\.config|eslint|tsconfig)", re.IGNORECASE)
 RISKY_WORDS = re.compile(r"\b(delete|drop|truncate|migrate|production|prod|secret|payment|credentials?|force)\b", re.IGNORECASE)
 
 

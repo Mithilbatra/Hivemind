@@ -48,4 +48,6 @@ def test_risk_score_factors():
     assert s2 > 60 and any("sensitive" in r for r in r2) and any("validation failed" in r for r in r2)
     assert risk.needs_pre_run_approval(task(risk_level="high"))
     assert not risk.needs_pre_run_approval(task(risk_level="low"))
+    for path in ("web/package.json", "tests/conftest.py", "Makefile", "jest.config.js", ".eslintrc.json"):  # can turn checks off
+        assert "sensitive" in risk.assess(task(), files=[{"path": path, "additions": 1, "deletions": 0}])[1][1]
     assert risk.assess(task(risk_level="critical"), files=[{"path": ".env", "additions": 9999, "deletions": 0}])[0] <= 100

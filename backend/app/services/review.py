@@ -1,5 +1,6 @@
 """Human approval decisions."""
 from datetime import UTC, datetime
+from pathlib import Path
 
 from .. import states
 from ..models import Approval, BranchWorktree, Diff, Repository, Task
@@ -79,28 +80,33 @@ def decide(db, task: Task, action: str, user: str, reason: str = "", confirm: bo
 
 def _worktree(db, task) -> BranchWorktree:
     bw = db.query(BranchWorktree).filter_by(task_id=task.id).one_or_none()
-    if bw is None or not bw.active or not repo_state.is_checkout(bw.path):
+    if bw is None or not bw.active or not Path(bw.path, ".git").exists():
         raise BadRequest("the task's checkout is gone or broken, so there is nothing to commit; retry the task")
     return bw
 
 
 def _reviewed_tree(db, task, bw, diff_id: int | None) -> str:
-    """The checkout's tree, if it is exactly what the latest diff shows. Otherwise refresh the diff and refuse:
-    approving must never commit a file the reviewer has not seen."""
+    """The tree stored with the latest diff, now in the repo. Files written to the checkout since are left out, and if the
+    diff did not show the tree's real content (an agent can plant git objects), show that instead and refuse."""
     shown = db.query(Diff).filter_by(task_id=task.id).order_by(Diff.id.desc()).first()
-    if diff_id is not None and (shown is None or shown.id != diff_id):
+    if shown is None or shown.tree_sha is None:
+        raise BadRequest("the task has no diff that can be committed; request changes or retry it to get one")
+    if diff_id is not None and shown.id != diff_id:
         raise BadRequest("there is a newer diff than the one you reviewed: review it and decide again")
-    tree = repo_state.worktree_tree(bw)
-    if tree != (shown.tree_sha if shown else repo_state.git(bw.path, "rev-parse", f"{bw.base_sha}^{{tree}}").strip()):
-        emit(db, task.id, "review_stale", "the checkout changed after the reviewed diff; nothing was committed")
-        repo_state.capture_diff(db, task, bw)
-        raise BadRequest("The checkout changed after the diff you reviewed, so nothing was committed. "
-                         "The diff now shows the current state: review it and decide again.")
-    return tree
+    repo_state.fetch_tree(db, bw, shown.tree_sha)
+    real = repo_state.read_diff(db, bw, shown.tree_sha)
+    if (real["patch"], real["files"]) != (shown.patch, shown.files):
+        emit(db, task.id, "review_stale", "the reviewed diff did not match the files; nothing was committed")
+        db.add(Diff(task_id=task.id, **real))
+        db.commit()
+        raise BadRequest("The diff you reviewed does not match the files, so nothing was committed. "
+                         "The diff now shows their real content: review it and decide again.")
+    return shown.tree_sha
 
 
 def _finish(db, task, bw, actor, tree):
+    bw.branch = repo_state.free_branch(db.get(Repository, task.repo_id).path, bw.branch)  # may be taken by now
     repo_state.commit(db, task, bw, f"{task.title}\n\nTask #{task.id} (Hivemind branch {bw.branch})", tree)
-    repo_state.release_worktree(db, bw, db.get(Repository, task.repo_id), delete_branch=False)
     task.error, task.dead_letter = None, False  # a force-committed task is done, not dead
     transition(db, task, states.COMPLETED, "committed after approval", actor)
+    repo_state.release_worktree(db, bw)

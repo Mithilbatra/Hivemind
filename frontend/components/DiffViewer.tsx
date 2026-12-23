@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Diff } from "@/lib/api";
 import { DiffFile, splitDiff } from "@/lib/parse";
 
-const STATUS: Record<DiffFile["status"], string> = { added: "Added", deleted: "Deleted", renamed: "Renamed", modified: "Modified" };
+const STATUS: Record<DiffFile["status"], string> = { added: "Added", deleted: "Deleted", modified: "Modified" };
 
 export default function DiffViewer({ diff }: { diff: Diff }) {
   // diff.files lists every changed file; the stored patch text can stop early, so later files may have no lines here
