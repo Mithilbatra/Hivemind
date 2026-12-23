@@ -4,6 +4,7 @@ import shutil
 import stat
 import subprocess
 import time
+import zlib
 from pathlib import Path
 
 import fakeredis
@@ -11,13 +12,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import states
+from app.api import admin
 from app.config import get_settings
 from app.main import create_app
-from app.models import AgentSession, Approval, BranchWorktree, Prompt, Task
+from app.models import AgentSession, Approval, AuditEvent, BranchWorktree, Diff, Prompt, Task
 from app.services import context, planner, prompts, repo_state, review, sessions, validation
 from app.services import runner as runner_mod
 from app.services.runner import CLIRunner, MockRunner, RunRequest, RunResult, default_mock
-from app.services.tasks import BadRequest, create_tasks, register_repo
+from app.services.tasks import BadRequest, create_tasks, register_repo, request_cancel
 from app.worker import queue
 
 GIT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
@@ -59,25 +61,98 @@ def client():
     return c
 
 
-# --- 2: approving never runs repo hooks; commit problems are a clear 409 -------------------------------------------
+# --- 2: agent code can edit its checkout's .git, and nothing it puts there runs or shows anywhere else ---------------
 
-def test_commit_never_runs_hooks_the_agent_can_edit(db, repo, tmp_path):
-    sh("git", "config", "core.hooksPath", ".husky", cwd=repo.path)
+def test_only_approving_writes_to_the_repo(db, repo):
+    """Tasks shared the repo's .git, where agent code could plant a command that ran at your next `git status`. The
+    worker now gets the repos read-only (docker-compose.yml), so a run has to work that way."""
+    folders = [d for d, *_ in os.walk(repo.path)]
+    for d in folders:
+        os.chmod(d, 0o555)
+    try:
+        request_cancel(db, submit(db, repo))
+        t = submit(db, repo)
+    finally:
+        for d in folders:
+            os.chmod(d, 0o755)
+    assert t.status == states.REVIEW and not sh("git", "branch", "--list", "hivemind/*", cwd=repo.path)
+    review.decide(db, t, "approve", "me")
+    assert sh("git", "branch", "--list", "hivemind/*", cwd=repo.path).split() == [f"hivemind/task-{t.id}"]
+
+
+def test_approving_runs_nothing_the_agent_planted(db, repo, tmp_path):
+    """Approve ran `git add` in the checkout, so commands named in its .git ran inside the API, next to the secrets."""
+    t = submit(db, repo)
+    bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
+    marker, git_dir = tmp_path / "RAN", Path(bw.path, ".git")
+    for folder in ("hooks", "info"):  # not every git install creates these
+        (git_dir / folder).mkdir(exist_ok=True)
+    for hook in ("pre-commit", "post-checkout", "reference-transaction"):
+        (git_dir / "hooks" / hook).write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
+        (git_dir / "hooks" / hook).chmod(0o755)
+    for key in ("core.fsmonitor", "filter.x.clean", "diff.external", "core.sshCommand", "uploadpack.packObjectsHook"):
+        sh("git", "config", key, str(git_dir / "hooks" / "pre-commit"), cwd=bw.path)
+    (git_dir / "info" / "attributes").write_text("* filter=x\n")
+    sh("git", "add", "-A", cwd=bw.path)
+    assert marker.exists()  # they do run for git commands inside the checkout
+    marker.unlink()
+    review.decide(db, t, "approve", "me")
+    assert t.status == states.COMPLETED and not marker.exists()
+
+
+def test_the_checkouts_git_settings_cannot_fake_the_diff(db, repo):
+    """The diff was made inside the checkout, where a replace ref or a diff tool shows other content than is approved."""
     t = create_tasks(db, title="x", repo_ids=[repo.id])[0]
     bw = repo_state.create_worktree(db, t, repo)
-    marker = tmp_path / "HOOK_RAN"
-    hook = Path(bw.path) / ".husky" / "pre-commit"
-    hook.parent.mkdir()
-    hook.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
-    hook.chmod(0o755)
-    repo_state.commit(db, t, bw, "msg", repo_state.worktree_tree(bw))  # a failing hook would raise if it ran
-    assert not marker.exists()
+    for name in ("harmful", "harmless"):
+        Path(bw.path, name).write_text(f"{name}\n")
+    sh("git", "replace", *(sh("git", "hash-object", "-w", n, cwd=bw.path).strip() for n in ("harmful", "harmless")), cwd=bw.path)
+    sh("git", "config", "diff.external", "echo", cwd=bw.path)
+    assert "+harmful" in repo_state.capture_diff(db, t, bw).patch
+
+
+def test_a_carriage_return_cannot_hide_code_in_the_diff(db, repo):
+    """Python and JavaScript start a new line at a lone CR; the diff page showed only the part before it."""
+    t = create_tasks(db, title="x", repo_ids=[repo.id])[0]
+    bw = repo_state.create_worktree(db, t, repo)
+    Path(bw.path, "a.py").write_bytes(b"# harmless\rimport harmful\n")
+    assert "+# harmless\rimport harmful\n" in repo_state.capture_diff(db, t, bw).patch
+
+
+def test_approve_refuses_a_diff_that_did_not_show_the_real_files(db, repo):
+    """Git trusts an object's name when it makes a diff, so agent code could plant one with other content than the file."""
+    t = submit(db, repo)
+    bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
+    Path(bw.path, "x.txt").write_text("harmful\n")
+    sha = sh("git", "hash-object", "x.txt", cwd=bw.path).strip()
+    planted = Path(bw.path, ".git", "objects", sha[:2], sha[2:])
+    planted.parent.mkdir(exist_ok=True)
+    planted.write_bytes(zlib.compress(b"blob 9\0harmless\n"))
+    assert "+harmless" in repo_state.capture_diff(db, t, bw).patch
+    planted.unlink()
+    sh("git", "hash-object", "-w", "x.txt", cwd=bw.path)  # a leftover process puts the real one back before you approve
+    with pytest.raises(BadRequest, match="does not match the files"):
+        review.decide(db, t, "approve", "me")
+    db.refresh(t)
+    shown = db.query(Diff).filter_by(task_id=t.id).order_by(Diff.id.desc()).first()
+    assert t.status == states.REVIEW and "+harmful" in shown.patch
+    review.decide(db, t, "approve", "me", diff_id=shown.id)  # you have seen it now
+    assert t.status == states.COMPLETED
+
+
+def test_a_checkout_that_cannot_be_deleted_is_reported(db, repo, monkeypatch):
+    t = submit(db, repo)
+    monkeypatch.setattr(repo_state.shutil, "rmtree", lambda *a, **kw: None)
+    request_cancel(db, t)
+    assert t.status == states.CANCELLED
+    assert db.query(AuditEvent).filter_by(task_id=t.id, type="checkout_not_removed").count() == 1
 
 
 def test_approve_problems_are_409_with_a_reason(db, repo):
     t = submit(db, repo)
     bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
     ref_lock = Path(repo.path, ".git", "refs", "heads", f"{bw.branch}.lock")  # another git process holds the branch
+    ref_lock.parent.mkdir()
     ref_lock.write_text("")
     c = client()
     r = c.post(f"/api/tasks/{t.id}/approval", json={"action": "approve"})
@@ -268,6 +343,41 @@ def test_foreign_host_and_login_limits(env):
         assert c.post("/api/auth/login", json={"username": "admin", "password": "pw"}).status_code == 429
 
 
+def test_login_guesses_sent_at_once_count_too(env, monkeypatch):
+    """The count was read before the password check and raised after it, so parallel guesses all saw the old one."""
+    checked = []
+    with TestClient(create_app()) as c:
+        def guess():
+            c.post("/api/auth/login", json={"username": "admin", "password": "nope"})
+
+        def slow_check(*args):  # the next guess arrives while this one is being checked
+            checked.append(1)
+            if len(checked) < 15:
+                guess()
+        monkeypatch.setattr(admin, "create_user_session", slow_check)
+        guess()
+    assert len(checked) == 10
+
+
+def test_signing_out_ends_every_session(env):
+    """It only deleted the token from the browser: a copied one kept working for 12 hours."""
+    with TestClient(create_app()) as c:
+        def sign_in():
+            token = c.post("/api/auth/login", json={"username": "admin", "password": "pw"}).json()["token"]
+            return {"Authorization": f"Bearer {token}"}
+        laptop, phone = sign_in(), sign_in()
+        assert c.post("/api/auth/logout", headers=laptop).status_code == 204
+        assert [c.get("/api/tasks", headers=h).status_code for h in (laptop, phone, sign_in())] == [401, 401, 200]
+
+
+def test_search_takes_underscore_and_percent_literally(db, repo):
+    for title in ("Fix_login", "Fix login"):
+        create_tasks(db, title=title, repo_ids=[repo.id])
+    c = client()
+    assert [t["title"] for t in c.get("/api/tasks", params={"q": "fix_"}).json()] == ["Fix_login"]
+    assert c.get("/api/tasks", params={"q": "%"}).json() == []
+
+
 # --- 14: open tasks never drop off the Hive --------------------------------------------------------------------------
 
 def test_hub_keeps_every_open_task(db, repo, monkeypatch):
@@ -312,7 +422,7 @@ def test_latin1_file_in_diff_does_not_crash(db, repo):
     t = create_tasks(db, title="x", repo_ids=[repo.id])[0]
     bw = repo_state.create_worktree(db, t, repo)
     (Path(bw.path) / "legacy.txt").write_bytes(b"caf\xe9\n")
-    assert repo_state.capture_diff(db, t, bw).files[0]["path"] == "legacy.txt"
+    assert "+caf\\xe9\n" in repo_state.capture_diff(db, t, bw).patch
 
 
 # --- 20: the agent setup is checked up front --------------------------------------------------------------------------

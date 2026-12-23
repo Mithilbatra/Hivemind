@@ -16,7 +16,7 @@ class ValidationCommand(BaseModel):
     kind: str = "test"
     command: str
     required: bool = True
-    timeout: int | None = None
+    timeout: int | None = Field(None, ge=1, le=3600)  # seconds
 
 
 class TaskCreate(BaseModel):

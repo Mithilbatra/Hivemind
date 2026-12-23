@@ -1,5 +1,6 @@
 """One test per bug found in review (each fails on the old code), plus the shared project context."""
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -9,9 +10,9 @@ import pytest
 from app import states
 from app.agents import get_agent
 from app.config import get_settings
+from app.db import session_scope
 from app.models import (
     AgentSession,
-    Approval,
     BranchWorktree,
     Diff,
     Prompt,
@@ -23,7 +24,7 @@ from app.services import context, planner, repo_state, review, validation
 from app.services import runner as runner_mod
 from app.services.runner import MockRunner, RunResult, default_mock
 from app.services.sessions import policy_violation
-from app.services.tasks import BadRequest, create_tasks, request_cancel
+from app.services.tasks import BadRequest, create_tasks, request_cancel, reset_for_retry
 from app.worker import queue
 from app.worker.queue import _on_failure
 
@@ -52,6 +53,10 @@ def test_rq_failure_callback_waits_for_last_retry(db, repo):
     _on_failure(NS(retries_left=1, args=[t.id]), None, RuntimeError, err, None)
     db.refresh(t)
     assert t.status == states.QUEUED and not t.dead_letter  # the retry will still run
+    with queue.task_lock(t.id):  # someone resumed it before the last failure was reported: that run decides
+        _on_failure(NS(retries_left=0, args=[t.id]), None, RuntimeError, err, None)
+    db.refresh(t)
+    assert t.status == states.QUEUED and not t.dead_letter
     _on_failure(NS(retries_left=0, args=[t.id]), None, RuntimeError, err, None)
     db.refresh(t)
     assert t.status == states.FAILED and t.dead_letter
@@ -93,7 +98,6 @@ def test_worktree_never_falls_back_to_head(db, repo):
 
 
 def test_context_race_uses_the_other_workers_row(db, repo, monkeypatch):
-    from app.db import session_scope
     real = context.build_context
 
     def build_while_other_worker_inserts(path, sha):
@@ -191,7 +195,6 @@ def test_agents_see_project_goal_and_each_other(db, repo, project):
 def test_runner_cancelled_plan_is_not_replaced_by_template(db, repo):
     def handler(req):
         if req.kind == "plan":
-            from app.db import session_scope
             with session_scope() as other:
                 other.query(Task).filter_by(parent_id=None).update({"cancel_requested": True})
                 other.commit()
@@ -208,37 +211,14 @@ def test_approve_commits_only_the_reviewed_diff(db, repo):
     t = submit(db, repo)
     assert t.status == states.REVIEW
     bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
-    shown = db.query(Diff).filter_by(task_id=t.id).order_by(Diff.id.desc()).first()
+    *_, old, shown = db.query(Diff).filter_by(task_id=t.id).order_by(Diff.id)
     Path(bw.path, "unseen.txt").write_text("not in the reviewed diff\n")
-    with pytest.raises(BadRequest, match="changed after the diff you reviewed"):
-        review.decide(db, t, "approve", "me", diff_id=shown.id)
-    db.refresh(t)
-    newest = db.query(Diff).filter_by(task_id=t.id).order_by(Diff.id.desc()).first()
-    assert t.status == states.REVIEW and newest.id != shown.id
-    assert "unseen.txt" in {f["path"] for f in newest.files}  # the refusal shows the reviewer what changed
-    assert db.query(Approval).filter_by(task_id=t.id, status="pending").count() == 1
-    assert repo_state.resolve_ref(repo.path, bw.branch) == bw.base_sha  # nothing was committed
-    with pytest.raises(BadRequest, match="newer diff"):  # a page still showing the old diff
-        review.decide(db, t, "approve", "me", diff_id=shown.id)
-    review.decide(db, t, "approve", "me", diff_id=newest.id)
+    with pytest.raises(BadRequest, match="newer diff"):  # a page still showing an old diff
+        review.decide(db, t, "approve", "me", diff_id=old.id)
+    assert t.status == states.REVIEW and repo_state.resolve_ref(repo.path, bw.branch) is None  # nothing was committed
+    review.decide(db, t, "approve", "me", diff_id=shown.id)
     assert t.status == states.COMPLETED
-    assert repo_state.git(repo.path, "rev-parse", f"{bw.branch}^{{tree}}").strip() == newest.tree_sha
-
-
-def test_a_write_after_the_check_stays_out_of_the_commit(db, repo, monkeypatch):
-    t = submit(db, repo)
-    bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
-    checked = repo_state.worktree_tree
-
-    def racing(b):  # something still running in the checkout writes right after the check
-        tree = checked(b)
-        Path(b.path, "late.txt").write_text("written after the check\n")
-        return tree
-    monkeypatch.setattr(repo_state, "worktree_tree", racing)
-    review.decide(db, t, "approve", "me")
-    assert t.status == states.COMPLETED
-    files = repo_state.git(repo.path, "ls-tree", "-r", "--name-only", bw.branch).split()
-    assert "mock_feature.py" in files and "late.txt" not in files
+    assert repo_state.git(repo.path, "rev-parse", f"{bw.branch}^{{tree}}").strip() == shown.tree_sha
 
 
 def _alive(pid: int) -> bool:
@@ -288,23 +268,45 @@ def test_a_worker_that_lost_its_lock_stops_writing(db, repo):
     assert t.status == states.REVIEW  # and the task resumes from what was saved
 
 
-def test_a_checkout_git_no_longer_knows_is_rebuilt_on_retry(db, repo):
-    """After `git worktree prune` on the host, the checkout directory remained, so it was reused: every git call in it
-    failed, and retrying did the same again, forever."""
-    import shutil
+def test_tasks_from_before_the_clones_can_be_approved_or_retried(db, repo):
+    """Older versions made the checkout a linked worktree, on a branch in the repo itself. The worker can't write to the
+    repo any more, so such a task needs a new checkout to run again, but one waiting for review keeps its work."""
+    def linked(task):
+        bw = db.query(BranchWorktree).filter_by(task_id=task.id).one()
+        shutil.rmtree(bw.path)
+        repo_state.git(repo.path, "worktree", "add", "-b", bw.branch, bw.path, bw.base_sha)
+        default_mock(NS(cwd=bw.path, role="writer", kind="task", prompt="", on_output=print, should_cancel=bool))
+        repo_state.capture_diff(db, task, bw)
+        return bw
     t = submit(db, repo)
+    old_name = linked(t).branch
+    review.decide(db, t, "approve", "me")
     bw = db.query(BranchWorktree).filter_by(task_id=t.id).one()
-    shutil.rmtree(Path(repo.path, ".git", "worktrees", Path(bw.path).name))  # what a host-side prune removes
-    assert Path(bw.path).is_dir() and not repo_state.is_checkout(bw.path)
-    with pytest.raises(BadRequest, match="gone or broken"):
-        review.decide(db, t, "approve", "me")
-    t.status = states.FAILED  # where the git errors leave it
+    assert t.status == states.COMPLETED and bw.branch.startswith(f"{old_name}-")  # the old branch was left as it is
+    assert "mock_feature.py" in repo_state.files_at(repo.path, bw.branch)
+
+    t = submit(db, repo)
+    bw = linked(t)
+    t.status = states.FAILED
     db.commit()
-    from app.services.tasks import reset_for_retry
     reset_for_retry(db, t)
     queue.enqueue_task(t.id)
     db.refresh(t)
-    assert t.status == states.REVIEW and repo_state.is_checkout(bw.path)
+    assert t.status == states.REVIEW and repo_state.has_checkout(bw)
+
+
+def test_cancel_clicked_during_the_checks_is_not_lost(db, repo, monkeypatch):
+    """The worker stopped at review before it looked at the flag. The task stayed open, and the old flag then deleted
+    the checkout as soon as someone asked for changes."""
+    real = validation.run_validation
+
+    def cancel_meanwhile(db_, top, *args):
+        with session_scope() as other:  # the worker holds the task's lock, so the click can only set the flag
+            request_cancel(other, other.get(Task, top.id))
+        return real(db_, top, *args)
+    monkeypatch.setattr(validation, "run_validation", cancel_meanwhile)
+    t = submit(db, repo)
+    assert t.status == states.CANCELLED
 
 
 def test_relevant_files_come_from_the_whole_repo(db, project, make_repo):

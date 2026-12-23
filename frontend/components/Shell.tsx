@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Wordmark } from "@/components/Logo";
-import { Runtime, Workers, api, setToken, token } from "@/lib/api";
+import { Runtime, Workers, api, request, setToken, token } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
 
 const NAV = [["/", "Overview"], ["/tasks", "Tasks"], ["/settings", "Settings"]] as const;
@@ -22,6 +22,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   // Both need a login: on the login page a 401 would redirect to the login page, again and again.
   const { data: w, error: wErr } = usePoll(() => (login ? Promise.resolve(null) : api<Workers>("/health/workers")), login ? 0 : 10000, [login]);
   const { data: rt } = usePoll(() => (login ? Promise.resolve(null) : api<Runtime>("/settings")), 0, [login]);
+  function signOut() {
+    request("/auth/logout", { method: "POST" }).catch(() => {});  // server down: at least this browser forgets the token
+    setToken(null);
+    router.replace("/login");
+  }
   if (login) return <main className="login">{children}</main>;
   if (!ready) return null;
   // The queue numbers live in Settings; the header only says whether anything can run.
@@ -40,7 +45,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <Link href="/settings" className={`health${down ? " down" : w ? " up" : ""}`} title={health} aria-label={health}>
           {down && <span>Workers down</span>}
         </Link>
-        <button onClick={() => { setToken(null); router.replace("/login"); }}>Sign out</button>
+        <button onClick={signOut}>Sign out</button>
         <button className="menu-btn" aria-expanded={menu} aria-controls="nav" onClick={() => setMenu(!menu)}>Menu</button>
       </header>
       {rt?.agent_mode === "mock" && (

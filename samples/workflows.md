@@ -8,7 +8,7 @@ Run `make up`, open http://localhost:47213 (admin / the password in `.env`), the
 3. The task stops at *waiting for review*. Inspect the **Diff**, then **Approve & commit**. The change lands as a commit on branch `hivemind/task-<id>` inside `samples/repos/demo-app`; the main checkout is never touched.
 
 ## 2. Risk gate (task 2)
-`risk_level: high` blocks the task before any code agent runs. Approve it in the approval panel to let it proceed; Reject cancels it and deletes its branch.
+`risk_level: high` blocks the task before any code agent runs. Approve it in the approval panel to let it proceed; Reject cancels it.
 
 ## 3. Request changes
 On a task in review, write feedback and press **Request changes**. The writer agent gets the feedback as a new prompt, validation re-runs, and the task returns to review.

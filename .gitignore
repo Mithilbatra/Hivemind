@@ -14,5 +14,8 @@ tsconfig.tsbuildinfo
 *.egg-info/
 Icon?
 .test-build
+# `next dev` and `next build` write these
+frontend/next-env.d.ts
+frontend/AGENTS.md
 # Conflict copies a synced folder (iCloud Desktop/Documents) makes: "name 2.py"
 * [2-9].*

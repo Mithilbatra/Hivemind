@@ -34,25 +34,27 @@ def _sign(data: bytes) -> str:
     return hmac.new(get_settings().secret_key.encode(), data, hashlib.sha256).hexdigest()
 
 
-def make_token(username: str) -> str:
-    body = base64.urlsafe_b64encode(json.dumps({"u": username, "exp": time.time() + get_settings().token_ttl_s}).encode())
+def make_token(u: User) -> str:
+    data = {"u": u.username, "v": u.token_version, "exp": time.time() + get_settings().token_ttl_s}
+    body = base64.urlsafe_b64encode(json.dumps(data).encode())
     return body.decode() + "." + _sign(body)
 
 
-def read_token(token: str) -> str | None:
+def read_token(token: str) -> tuple[str, int] | None:
+    """The username and token version of a valid token."""
     try:
         body, sig = token.split(".")
         if not hmac.compare_digest(sig, _sign(body.encode())):
             return None
         data = json.loads(base64.urlsafe_b64decode(body))
-        return data["u"] if data["exp"] > time.time() else None
+        return (data["u"], data["v"]) if data["exp"] > time.time() else None
     except (ValueError, KeyError, TypeError):  # TypeError: compare_digest refuses a non-ASCII signature
         return None
 
 
 def current_user(authorization: str = Header(default=""), db=Depends(get_db)) -> User:
-    user = read_token(authorization.removeprefix("Bearer ").strip()) if authorization else None
-    u = db.query(User).filter_by(username=user).one_or_none() if user else None
+    found = read_token(authorization.removeprefix("Bearer ").strip()) if authorization else None
+    u = db.query(User).filter_by(username=found[0], token_version=found[1]).one_or_none() if found else None
     if u is None:
         raise HTTPException(401, "invalid or missing token")
     return u
@@ -60,4 +62,4 @@ def current_user(authorization: str = Header(default=""), db=Depends(get_db)) ->
 
 def create_user_session(db, username: str, password: str) -> str | None:
     u = db.query(User).filter_by(username=username).one_or_none()
-    return make_token(username) if u and verify_password(password, u.password_hash) else None
+    return make_token(u) if u and verify_password(password, u.password_hash) else None

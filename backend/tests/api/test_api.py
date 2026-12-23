@@ -52,6 +52,9 @@ def test_create_validation(client, env):
     assert client.post("/api/tasks", json={"title": "x", "repo_paths": ["/etc"]}).status_code == 400
     bad = {"title": "x", "repo_ids": [client.repo_id], "validation_commands": [{"command": "rm -rf /"}]}
     assert client.post("/api/tasks", json=bad).status_code == 400
+    for timeout in (-5, 0, 10**6):  # a negative one failed every time, a huge one held a worker for hours
+        bad["validation_commands"] = [{"command": "pytest", "timeout": timeout}]
+        assert client.post("/api/tasks", json=bad).status_code == 422
 
 
 def test_multi_repo_creates_grouped_tasks(client, make_repo):

@@ -51,11 +51,12 @@ export default function TaskPage() {
         <StatusBadge status={t.status} /><RiskBadge score={t.risk_score} />
         {t.dead_letter && <span className="muted">Needs attention</span>}
         <div className="row push">
-          {["queued", "blocked"].includes(t.status) && <button onClick={() => act("run")}>Run</button>}
+          {["queued", "blocked"].includes(t.status) ? <button onClick={() => act("run")}>Run</button>
+            : live && <button title="Picks up a task that stopped moving, for example after a restart" onClick={() => act("run")}>Resume</button>}
           {["failed", "cancelled"].includes(t.status) && <button className="primary" onClick={() => act("retry")}>Retry</button>}
           {(t.status === "failed" ? !!t.worktree?.active : !terminal) && (
             <button className="danger" onClick={() => (!t.worktree?.active || window.confirm(`${t.status === "failed" ? "Discard the checkout of" : "Cancel"} task #${t.id}? `
-              + `Branch ${t.worktree.branch} and its checkout will be deleted. This can't be undone.`)) && act("cancel")}>
+              + "Its checkout, with all changes in it, will be deleted. This can't be undone.")) && act("cancel")}>
               {t.status === "failed" ? "Discard checkout" : "Cancel"}</button>
           )}
         </div>

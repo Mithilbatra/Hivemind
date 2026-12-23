@@ -12,10 +12,10 @@ const WORDS: Record<string, string> = {
   waiting_for_review: "Needs review", validation: "Validating", timeout: "Timed out",
   task_created: "Task created", plan_created: "Plan ready", plan_fallback: "Used the template plan",
   approval_required: "Approval needed", approval_decision: "Review decision", status_changed: "Status changed",
-  worktree_created: "Branch created", session_started: "Agent started", session_finished: "Agent finished",
+  worktree_created: "Checkout created", session_started: "Agent started", session_finished: "Agent finished",
   session_abandoned: "Agent session abandoned", command: "Check started", command_blocked: "Check blocked",
   validation_result: "Check result", no_validation_configured: "No checks configured", policy_violation: "Policy violation",
-  conflict_warning: "Overlapping edits", retry: "Retrying", review_stale: "Changed after review", committed: "Committed",
+  conflict_warning: "Overlapping edits", retry: "Retrying", review_stale: "Diff did not match", committed: "Committed",
   commit_skipped: "Nothing to commit", force_commit: "Force-committed", cancel_requested: "Cancel requested",
   dead_letter: "Failed for good", pre_run: "Before run", pre_commit: "Before commit",
 };

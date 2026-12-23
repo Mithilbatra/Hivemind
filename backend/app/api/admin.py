@@ -31,17 +31,23 @@ def login(body: Login, request: Request, db=Depends(get_db)):
     key = f"hivemind:login-fail:{body.username}:{request.client.host if request.client else ''}"
     conn = queue.get_redis()
     try:
-        if int(conn.get(key) or 0) >= MAX_LOGIN_FAILURES:
+        if conn.incr(key) > MAX_LOGIN_FAILURES:  # counted before the check, or guesses sent at once would all get one
             raise HTTPException(429, "too many failed logins; try again in 15 minutes")
+        conn.expire(key, LOGIN_LOCKOUT_S)
         token = create_user_session(db, body.username, body.password)
         if token is None:
-            conn.incr(key)
-            conn.expire(key, LOGIN_LOCKOUT_S)
             raise HTTPException(401, "bad credentials")
         conn.delete(key)
     except redis.RedisError:  # no failed-login counter: refuse, rather than allow unlimited guesses
         raise HTTPException(503, "sign-in is unavailable: Redis (which counts failed logins) cannot be reached") from None
     return {"token": token, "username": body.username}
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(db=Depends(get_db), user=Depends(current_user)):
+    """Ends every session of this user, on all devices."""
+    user.token_version += 1
+    db.commit()
 
 
 @public.get("/health")

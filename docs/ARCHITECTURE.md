@@ -6,7 +6,7 @@
                                    enqueue    ▼                │ sessions, logs, diffs, audit
                                             Redis ──► worker (rq worker-pool, N processes)
                                                          │
-                                  git worktree per task ─┴─► agent CLI (subprocess, stdin prompt)
+                                     own clone per task ─┴─► agent CLI (subprocess, stdin prompt)
                                                          └─► allowlisted validation commands
 ```
 
@@ -22,13 +22,13 @@
 | `services/runner.py` | `CLIRunner` (subprocess, stream-json, timeout, cancel via process group) and `MockRunner` |
 | `services/sessions.py` | One session: prompt/log/tool-call capture, role policy check, diff capture |
 | `services/validation.py` | Runs checks through the allowlist, stores results |
-| `services/repo_state.py` | Worktrees, snapshots, diff capture, conflict detection, commit |
+| `services/repo_state.py` | Task checkouts (a clone each), snapshots, diff capture, conflict detection, commit |
 | `services/risk.py` | Score 0–100 with reasons; pre-run gate |
 | `services/review.py` | Approve / reject / request changes / force commit |
 | `services/safety.py` | Command allowlist, repo-root restriction, child env without Hivemind's own variables |
 | `worker/` | RQ queue, per-task Redis lock (60 s TTL + heartbeat, shared with API actions), dead-letter after the last retry |
 | `api/hub.py` | Hive snapshot: running sessions per role, project boards, event feed |
-| `api/` | REST endpoints; `auth.py` scrypt + HMAC-signed tokens |
+| `api/` | REST endpoints; `auth.py` scrypt + HMAC-signed tokens, revoked by raising the user's `token_version` |
 
 ## Data model
 
@@ -50,7 +50,8 @@ Subtasks use `queued → assigned → running → completed | failed | cancelled
 
 * Repo access fails closed: `ALLOWED_REPO_ROOTS` (empty = nothing), optional per-project roots, symlinks resolved. Prompt context comes from git objects, and files read from a checkout must resolve inside it, so a symlink can't pull outside files into a prompt.
 * Commands: `shlex` → argv, `shell=False`, executable allowlist, denied tokens (`rm`, `push`, `--force`, `curl`, inline `-c`/`-e`), read-only git only. Blocked commands are recorded as failed checks.
-* Agents run in a git worktree (their working directory), with Hivemind's own variables removed from their environment, and with per-role tool policies plus a post-session file-policy check. This is not a sandbox: they run as the worker's user, so they can read the worker's environment via `/proc`. The worker therefore gets no login secrets, but it does hold `DATABASE_URL`. Git hooks never run (`core.hooksPath=/dev/null`).
+* Agents run in the task's own clone (their working directory), with Hivemind's own variables removed from their environment, and with per-role tool policies plus a post-session file-policy check. This is not a sandbox: they run as the worker's user, in its container. From there they can't read the worker's environment or memory (its processes are non-dumpable) or write to your repos (mounted read-only).
+* Agents can edit their clone's `.git`, and git runs commands named in a repo's settings. So the API never runs git inside a clone. Approving fetches the reviewed tree into your repo, which git makes safe for a clone you don't trust, then checks that the diff you saw matches what arrived. Git hooks never run (`core.hooksPath=/dev/null`).
 * Nothing is committed without a `pre_commit` approval; high-risk tasks also need a `pre_run` approval. Validation failure fails the task closed.
 * Every command, decision and policy event is in the audit log.
 * Browser side: API and web both refuse non-localhost `Host` headers (DNS rebinding), pages can't be framed, logins lock after 10 failures, and `make setup` generates the admin password.
