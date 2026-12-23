@@ -24,6 +24,7 @@ from app.models import (
     Diff,
     OutputLog,
     Prompt,
+    Repository,
     Task,
     ValidationResult,
 )
@@ -475,6 +476,44 @@ def test_zero_bytes_are_written_out_before_they_are_stored(db, project, make_rep
     assert not any("### logo.png" in text for text in db.scalars(select(Prompt.text)))  # nor a picture's bytes in a prompt
     review.decide(db, t, "approve", "me")  # reads the diff again, and it must equal the stored one
     assert t.status == states.COMPLETED
+
+
+# --- a git repository an agent makes inside the project ---------------------------------------------------------------
+
+def test_files_in_inner_repositories_are_in_the_diff_and_the_commit(db, repo):
+    """Git records only a link to one. With a commit in it, approving lost the files; without one, the task crashed."""
+    def handler(req):
+        if req.role == "writer":
+            subprocess.run("""git init plain && echo 1 > plain/a.txt
+                git init made && git init made/deep && echo 1 > made/deep/b.txt
+                cd made && echo 1 > c.txt && git add c.txt && git commit -m x && cd .. && git add made
+                """, shell=True, cwd=req.cwd, check=True, capture_output=True, env=GIT)
+        return default_mock(req)
+
+    runner_mod.set_runner(MockRunner(handler))
+    t = submit(db, repo)
+    diff = db.query(Diff).filter_by(task_id=t.id).order_by(Diff.id.desc()).first()
+    inner = {"plain/a.txt", "made/deep/b.txt", "made/c.txt"}
+    assert {f["path"] for f in diff.files} == inner | {"mock_feature.py", "tests/test_mock_feature.py"}
+    review.decide(db, t, "approve", "me")
+    assert inner <= set(repo_state.files_at(repo.path, f"hivemind/task-{t.id}"))
+
+
+def test_a_submodule_stays_a_link_unless_something_stands_in_its_place(db, project, make_repo):
+    lib, path = make_repo("lib"), make_repo("main")
+    submodule = ("git", "-c", "protocol.file.allow=always", "submodule")
+    for name in ("used", "filled", "linked"):
+        sh(*submodule, "add", str(lib), name, cwd=path)
+    sh("git", "commit", "-qm", "submodules", cwd=path)
+    t = create_tasks(db, title="x", repo_ids=[register_repo(db, str(path), project).id])[0]
+    bw = repo_state.create_worktree(db, t, db.get(Repository, t.repo_id))
+    sh(*submodule, "update", "--init", "used", cwd=bw.path)
+    Path(bw.path, "filled/new.txt").write_text("a\n")  # a submodule's folder is empty in a checkout, so an agent may fill it
+    Path(bw.path, "linked").rmdir()
+    Path(bw.path, "linked").symlink_to(lib)
+    sh("git", "init", "-q", "left", cwd=bw.path)  # a check can leave one too, and no session looks before this diff
+    assert [f["path"] for f in repo_state.capture_diff(db, t, bw).files] == ["filled", "filled/new.txt", "linked"]
+    assert (lib / ".git").is_dir(), "changed a repository outside the checkout"
 
 
 # --- 20: the agent setup is checked up front --------------------------------------------------------------------------
