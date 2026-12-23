@@ -115,10 +115,29 @@ def changed_between(before: set[str], after: set[str]) -> list[str]:
     return sorted({entry.split("\t", 1)[1] for entry in before ^ after})
 
 
+def _flatten_inner_repos(path: str, git_dir: Path) -> None:
+    """Make plain folders of repositories inside the checkout (an agent's `git init` or `git clone`). Git records only a
+    link to one, so its files were in no diff, and lost on approval. A submodule stays a link."""
+    submodules = git(path, "config", "-f", ".gitmodules", "-z", "--get-regexp", r"^submodule\..*\.path$", check=False)
+    no_index = {"GIT_INDEX_FILE": str(git_dir / uuid.uuid4().hex)}  # git then lists every file, and "name/" for a repository
+    on_disk = [f for f in git(path, "ls-files", "-o", "--exclude-standard", "-z", env=no_index).split("\0")
+               if not (f.endswith("/") and f"\n{f[:-1]}\0" in submodules)]
+    repos = [f[:-1] for f in on_disk if f.endswith("/")]
+    for name in repos:  # moved, not deleted: it goes when the checkout does
+        os.replace(Path(path, name, ".git"), git_dir / f"inner-{uuid.uuid4().hex}")
+    links = [e.split("\t", 1)[1] for e in git(path, "ls-files", "-s", "-z").split("\0") if e.startswith("160000 ")]
+    hiding = [name for name in links if any(f.startswith(f"{name}/") for f in on_disk)]
+    if hiding:  # git does not look for files where its index has a link
+        git(path, "update-index", "--force-remove", "--", *hiding)
+    if repos:
+        _flatten_inner_repos(path, git_dir)  # one may hold another
+
+
 def worktree_tree(bw: BranchWorktree) -> str:
     """Tree id of the checkout as a commit would record it. Staged in a scratch copy of the index, so the real
     index (the one an agent's `git status` reads) is left alone."""
     index = Path(bw.path) / git(bw.path, "rev-parse", "--git-path", "index").strip()
+    _flatten_inner_repos(bw.path, index.parent)
     with tempfile.TemporaryDirectory() as d:
         env = {"GIT_INDEX_FILE": str(Path(d) / "index")}
         if index.exists():
@@ -146,8 +165,8 @@ def read_diff(db, bw: BranchWorktree, tree: str, env: dict | None = None) -> dic
 
 def capture_diff(db, task, bw: BranchWorktree, session_id: int | None = None) -> Diff:
     """Store the cumulative diff of the worktree against its base, and update touched files."""
-    git(bw.path, "add", "-N", ".")  # intent-to-add: an agent's own `git diff` shows its new files too
     tree = worktree_tree(bw)  # the diff shows exactly this tree, and approval commits exactly this tree
+    git(bw.path, "add", "-N", ".")  # intent-to-add: an agent's own `git diff` shows its new files too
     objects = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": f"{bw.path}/.git/objects"}
     d = Diff(task_id=task.id, session_id=session_id, **read_diff(db, bw, tree, objects))
     db.add(d)
