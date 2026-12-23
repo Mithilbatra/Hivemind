@@ -40,7 +40,7 @@ def run_session(db, *, task, top, repo, bw, agent, prompt: str, kind: str, attem
     emit(db, task.id, "session_started", f"{agent.role} ({kind}, attempt {attempt})", {"session_id": sess.id}, f"agent:{agent.role}")
     db.commit()
 
-    before = repo_state.snapshot(bw.path)
+    before = repo_state.snapshot(bw)
     state = {"seq": 0, "kept": 0, "truncated": False, "polled": 0.0, "file": 0}
     fh = open(log_file, "a")
 
@@ -77,7 +77,7 @@ def run_session(db, *, task, top, repo, bw, agent, prompt: str, kind: str, attem
     finally:
         fh.close()
 
-    changed = repo_state.changed_between(before, repo_state.snapshot(bw.path))
+    changed = repo_state.changed_between(before, repo_state.snapshot(bw))
     violation = policy_violation(agent, changed)
     if violation:
         result.status = "failed"

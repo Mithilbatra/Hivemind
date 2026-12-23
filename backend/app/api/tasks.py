@@ -1,7 +1,6 @@
 from contextlib import contextmanager
 from pathlib import Path
 
-import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import or_
@@ -70,8 +69,6 @@ def _exclusive(db, t: Task):
             yield
     except queue.TaskBusy:
         raise HTTPException(409, "a worker is busy with this task; try again in a moment")
-    except redis.RedisError as e:  # the lock lives there
-        raise HTTPException(503, f"could not reach Redis: {e}")
 
 
 @router.post("", response_model=list[TaskOut], status_code=201)

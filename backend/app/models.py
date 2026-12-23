@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+import sqlalchemy as sa
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -12,6 +13,15 @@ def now():
 
 def _ts():
     return mapped_column(DateTime(timezone=True), default=now)
+
+
+class Text(sa.TypeDecorator):
+    """Writes out zero bytes, which files, agents and checks can contain or print: Postgres refuses to store them."""
+    impl = sa.Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return value and value.replace("\0", "\\x00")
 
 
 class User(Base):

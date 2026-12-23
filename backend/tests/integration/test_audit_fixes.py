@@ -10,12 +10,23 @@ from pathlib import Path
 import fakeredis
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import states
 from app.api import admin
 from app.config import get_settings
 from app.main import create_app
-from app.models import AgentSession, Approval, AuditEvent, BranchWorktree, Diff, Prompt, Task
+from app.models import (
+    AgentSession,
+    Approval,
+    AuditEvent,
+    BranchWorktree,
+    Diff,
+    OutputLog,
+    Prompt,
+    Task,
+    ValidationResult,
+)
 from app.services import context, planner, prompts, repo_state, review, sessions, validation
 from app.services import runner as runner_mod
 from app.services.runner import CLIRunner, MockRunner, RunRequest, RunResult, default_mock
@@ -446,6 +457,26 @@ def test_latin1_file_in_diff_does_not_crash(db, repo):
     assert "+caf\\xe9\n" in repo_state.capture_diff(db, t, bw).patch
 
 
+def test_zero_bytes_are_written_out_before_they_are_stored(db, project, make_repo):
+    """Postgres refuses one in a text column, which crashed the task. SQLite takes it, so read back what was stored."""
+    path = make_repo(files={"README.md": "# a\0b\n", "logo.png": "PNG\0", "check.py": "print('a\\0b')\n"})
+
+    def handler(req):
+        if req.role == "writer":  # past the first 8000 bytes, where git looks for one to call a file binary
+            Path(req.cwd, "data.txt").write_bytes(b"line\n" * 2000 + b"a\0b\n")
+        req.on_output("stdout", "a\0b")
+        return RunResult("succeeded", 0, "a\0b")
+
+    runner_mod.set_runner(MockRunner(handler))
+    t = submit(db, register_repo(db, str(path), project), title="Change the logo")
+    for column in (Prompt.text, OutputLog.chunk, AgentSession.summary, ValidationResult.output_tail, Diff.patch):
+        values = db.scalars(select(column)).all()
+        assert any("a\\x00b" in v for v in values) and not any("\0" in v for v in values), str(column)
+    assert not any("### logo.png" in text for text in db.scalars(select(Prompt.text)))  # nor a picture's bytes in a prompt
+    review.decide(db, t, "approve", "me")  # reads the diff again, and it must equal the stored one
+    assert t.status == states.COMPLETED
+
+
 # --- 20: the agent setup is checked up front --------------------------------------------------------------------------
 
 def test_cli_mode_without_command_is_refused(db, repo, monkeypatch):
@@ -497,7 +528,7 @@ def test_bad_input_is_a_4xx_not_a_500(db, repo):
     assert c.get("/api/sessions?limit=500").status_code == 200
 
 
-def test_sign_in_with_redis_down_is_a_clear_503(db, monkeypatch):
+def test_redis_down_is_a_clear_503(db, repo, monkeypatch):
     import redis
 
     class Down:
@@ -505,7 +536,9 @@ def test_sign_in_with_redis_down_is_a_clear_503(db, monkeypatch):
             def fail(*args, **kwargs):
                 raise redis.ConnectionError("Error 111 connecting to redis:6379. Connection refused.")
             return fail
-    with TestClient(create_app()) as c:
-        monkeypatch.setattr(queue, "get_redis", lambda: Down())
-        r = c.post("/api/auth/login", json={"username": "admin", "password": "pw"})
-    assert r.status_code == 503 and "Redis" in r.json()["detail"]
+    t, c = create_tasks(db, title="x", repo_ids=[repo.id])[0], client()
+    monkeypatch.setattr(queue, "get_redis", lambda: Down())
+    for path, body in (("auth/login", {"username": "admin", "password": "pw"}), (f"tasks/{t.id}/run", None),
+                       (f"tasks/{t.id}/cancel", None)):
+        r = c.post(f"/api/{path}", json=body)
+        assert r.status_code == 503 and "Redis" in r.json()["detail"], path

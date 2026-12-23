@@ -1,7 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
 
+import redis
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import logging_setup
@@ -43,6 +45,11 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Hivemind", lifespan=lifespan)
     # A page that rebinds its own domain to 127.0.0.1 sends its own Host header; refuse it.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_hosts.split(","))
+
+    @app.exception_handler(redis.RedisError)
+    def redis_down(_request, e):  # task locks and the queue live there
+        return JSONResponse({"detail": f"could not reach Redis: {e}"}, status_code=503)
+
     app.include_router(admin.public, prefix="/api")
     app.include_router(admin.router, prefix="/api")
     app.include_router(tasks.router, prefix="/api")

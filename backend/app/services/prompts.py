@@ -9,13 +9,14 @@ TRIM_ORDER = ["team", "prior", "files", "repo", "goal", "criteria", "constraints
 
 
 def read_inside(root, rel: str, limit: int) -> str:
-    """First `limit` chars of root/rel, or "" if it is missing or resolves outside root (symlink escape)."""
+    """First `limit` chars of root/rel, or "" if it is missing, binary, or resolves outside root (symlink escape)."""
     p = Path(root) / rel
     try:
         if not p.resolve().is_relative_to(Path(root).resolve()) or not p.is_file():
             return ""
         with open(p, errors="replace") as fh:
-            return fh.read(limit)
+            text = fh.read(limit)
+        return "" if "\0" in text else text
     except OSError:
         return ""
 
