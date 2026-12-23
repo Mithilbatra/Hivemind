@@ -34,12 +34,12 @@ def test_diff_capture_and_snapshot(db, repo):
     t = create_tasks(db, title="x", repo_ids=[repo.id])[0]
     bw = repo_state.create_worktree(db, t, repo)
     assert Path(bw.path).is_dir() and bw.branch == f"hivemind/task-{t.id}"
-    before = repo_state.snapshot(bw.path)
+    before = repo_state.snapshot(bw)
     (Path(bw.path) / "src/app.py").write_text("def hello():\n    return 'changed'\n")
     (Path(bw.path) / "new.py").write_text("a = 1\nb = 2\n")
     (Path(bw.path) / "__pycache__").mkdir()
     (Path(bw.path) / "__pycache__/x.pyc").write_text("junk")
-    after = repo_state.snapshot(bw.path)
+    after = repo_state.snapshot(bw)
     assert repo_state.changed_between(before, after) == ["new.py", "src/app.py"]
     d = repo_state.capture_diff(db, t, bw)
     assert {f["path"] for f in d.files} == {"new.py", "src/app.py"}

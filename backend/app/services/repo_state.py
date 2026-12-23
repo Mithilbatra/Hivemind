@@ -2,7 +2,6 @@
 
 Each task's checkout is its own clone. Agent code can edit all of it, `.git` included, and git runs commands named in a
 repo's config. So only the worker runs git inside a checkout; the API just fetches from it, which git makes safe."""
-import hashlib
 import os
 import shutil
 import subprocess
@@ -107,32 +106,13 @@ def create_worktree(db, task, repo) -> BranchWorktree:
     return bw
 
 
-def snapshot(path) -> dict[str, str]:
-    """path -> content hash for every file that differs from HEAD (including untracked)."""
-    out = git(path, "status", "--porcelain=v1", "-z", "-uall")
-    snap = {}
-    entries = out.split("\0")
-    i = 0
-    while i < len(entries):
-        e = entries[i]
-        i += 1
-        if len(e) < 4:
-            continue
-        status, name = e[:2], e[3:]
-        if status[0] in "RC":  # rename/copy: next entry is the origin path
-            i += 1
-        f = Path(path) / name
-        snap[name] = _sha1(f) if f.is_file() else "deleted"
-    return snap
+def snapshot(bw: BranchWorktree) -> set[str]:
+    """Every file, as "mode type hash<TAB>path". Not what differs from HEAD: an agent moves that by committing its edits."""
+    return set(git(bw.path, "ls-tree", "-r", "-z", worktree_tree(bw)).split("\0"))
 
 
-def _sha1(f: Path) -> str:
-    with f.open("rb") as fh:  # streamed: a multi-GB file an agent left behind must not be read into memory
-        return hashlib.file_digest(fh, "sha1").hexdigest()
-
-
-def changed_between(before: dict[str, str], after: dict[str, str]) -> list[str]:
-    return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+def changed_between(before: set[str], after: set[str]) -> list[str]:
+    return sorted({entry.split("\t", 1)[1] for entry in before ^ after})
 
 
 def worktree_tree(bw: BranchWorktree) -> str:
@@ -143,8 +123,8 @@ def worktree_tree(bw: BranchWorktree) -> str:
         env = {"GIT_INDEX_FILE": str(Path(d) / "index")}
         if index.exists():
             shutil.copyfile(index, env["GIT_INDEX_FILE"])  # keeps git's stat cache, so files are not all re-hashed
-        else:
-            git(bw.path, "read-tree", "HEAD", env=env)
+        else:  # no HEAD either if an agent started git over: `add` then fills an empty index
+            git(bw.path, "read-tree", "HEAD", env=env, check=False)
         git(bw.path, "add", "-A", env=env)
         return git(bw.path, "write-tree", env=env).strip()
 
@@ -155,7 +135,7 @@ def read_diff(db, bw: BranchWorktree, tree: str, env: dict | None = None) -> dic
     # --no-renames: a rename shows as delete + add, so every path is a real file path (numstat, conflicts, UI)
     args = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", bw.base_sha, tree]
     repo_path, cap = db.get(Repository, bw.repo_id).path, get_settings().max_diff_chars
-    patch = git(repo_path, *args, env=env)
+    patch = git(repo_path, *args, env=env).replace("\0", "\\x00")  # as the database stores it: approving compares them
     files = []
     for line in filter(None, git(repo_path, *args, "--numstat", "-z", env=env).split("\0")):  # -z: names unquoted
         a, d, name = line.split("\t", 2)

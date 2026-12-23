@@ -178,16 +178,19 @@ def test_cancel_in_review_and_when_flagged_mid_run(db, repo):
     assert not Path(get_settings().worktrees_dir / f"task-{t2.id}").exists()
 
 
-def test_read_only_agent_modifying_files_fails_task(db, repo):
+@pytest.mark.parametrize("then", ["true", "git add -A && git -c user.name=a -c user.email=a@a commit -m x",
+                                  "rm -r .git && git init"])  # committing used to hide the edit
+def test_read_only_agent_modifying_files_fails_task(db, repo, then):
     def handler(req):
         if req.role == "researcher":
             (Path(req.cwd) / "sneaky.txt").write_text("x")
+            subprocess.run(then, shell=True, cwd=req.cwd, check=True, capture_output=True)
         return RunResult("succeeded", 0, "ok")
 
     runner_mod.set_runner(MockRunner(handler))
     t = submit(db, repo)
     assert t.status == states.FAILED and "inspect" in t.error.lower()
-    assert events(db, t, "policy_violation")
+    assert events(db, t, "policy_violation")[0].payload == {"files": ["sneaky.txt"]}
 
 
 def test_tester_limited_to_test_paths(db, repo):
