@@ -126,3 +126,7 @@ Not built: PR/branch management beyond local branches, cost/SLA tracking, OpenTe
 ## Assumptions
 
 Git repos are local directories; the default branch is whatever is checked out when the repo is registered; commits are authored as `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`; an empty `validation_commands` means auto-detect, and if nothing is detected the task still requires review and its risk score goes up.
+
+## Licence
+
+[MIT](LICENSE). Built by [Mithil Batra](https://github.com/Mithilbatra).
